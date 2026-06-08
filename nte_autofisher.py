@@ -119,7 +119,8 @@ HOOK_DELAY       = 0.5
 DEAD_ZONE_PX     = 20
 LOOP_DELAY       = 0.04
 BAR_GONE_CONFIRM = 25
-CATCH_ANIM_WAIT  = 2.0
+CATCH_ANIM_WAIT  = 2.0   # minimum wait before checking for animation end
+CATCH_MAX_WAIT   = 15.0  # hard cap — rare fish animations can be long
 POST_ESC_WAIT    = 1.0
 
 
@@ -401,9 +402,44 @@ def phase_track():
     release_all_keys()
 
 
-def phase_post_catch():
-    _log_msg(f"    Catch animation ({CATCH_ANIM_WAIT}s)...")
+def _wait_catch_animation():
+    """
+    Wait until the catch animation finishes by watching for screen stability.
+    Polls BITE_BANNER_REGION — the top-center UI area clears when the animation ends
+    and the game returns to idle. Handles both short (normal) and long (rare fish) animations.
+    """
+    # Minimum wait so the animation has time to actually start before we poll.
+    _state["status"] = "Catch animation..."
     time.sleep(CATCH_ANIM_WAIT)
+
+    STABLE_NEEDED   = 8      # consecutive calm frames required
+    POLL_INTERVAL   = 0.15   # s between frames
+    CALM_THRESHOLD  = 150_000  # sum-of-abs-diff below this = screen not moving
+
+    prev   = capture_region(BITE_BANNER_REGION)
+    stable = 0
+    deadline = time.time() + (CATCH_MAX_WAIT - CATCH_ANIM_WAIT)
+
+    while time.time() < deadline and _state["running"]:
+        time.sleep(POLL_INTERVAL)
+        curr  = capture_region(BITE_BANNER_REGION)
+        score = int(np.sum(cv2.absdiff(curr, prev)))
+        prev  = curr
+
+        if score < CALM_THRESHOLD:
+            stable += 1
+            if stable >= STABLE_NEEDED:
+                _log_msg(f"    Animation done (screen stable).")
+                return
+        else:
+            stable = 0
+        _state["status"] = f"Catch anim... stable {stable}/{STABLE_NEEDED}"
+
+    _log_msg(f"    Animation timeout ({CATCH_MAX_WAIT}s) — proceeding.")
+
+
+def phase_post_catch():
+    _wait_catch_animation()
     if _state["running"]:
         key_press("escape")
         _state["fish_count"] += 1

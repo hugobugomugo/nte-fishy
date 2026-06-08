@@ -68,7 +68,9 @@ def s(x):
 
 HOOK_ICON_REGION   = {"top": 637, "left": 1237, "width": 112, "height":  97}   # kept for calibration
 BITE_BANNER_REGION = {"top": 116, "left":  285, "width": 787, "height": 131}
-BAR                = {"top":  30, "left":  525, "width": 862, "height":  80}
+# BAR: track spans ~x200-1710 at 1080p; icons (Fish Stamina / Fishing Line) sit below the track.
+# height=55 captures only the track row — avoids the icons which share yellow/teal tones.
+BAR                = {"top":  18, "left":  200, "width": 1520, "height":  55}
 
 TMP = tempfile.gettempdir()   # usually C:\Users\<user>\AppData\Local\Temp
 

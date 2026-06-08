@@ -1,0 +1,8 @@
+nte_autofisher/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+/tmp/
+*.egg-info/

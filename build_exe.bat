@@ -3,34 +3,23 @@ echo ============================================
 echo  NTE AutoFisher - Windows EXE Builder
 echo ============================================
 
-pip install -r requirements_windows.txt
+pip install -r requirements.txt
 
 echo.
 echo Building NTE_AutoFisher.exe ...
 pyinstaller ^
     --onefile ^
-    --console ^
+    --noconsole ^
     --name NTE_AutoFisher ^
-    --hidden-import mss ^
+    --collect-all dearpygui ^
     --hidden-import cv2 ^
-    --hidden-import numpy ^
+    --hidden-import mss ^
+    --hidden-import mss.windows ^
     nte_autofisher.py
 
 echo.
-echo Building NTE_FindCoords.exe ...
-pyinstaller ^
-    --onefile ^
-    --console ^
-    --name NTE_FindCoords ^
-    --hidden-import mss ^
-    --hidden-import cv2 ^
-    --hidden-import numpy ^
-    find_coords.py
-
-echo.
 echo ============================================
-echo  Done!
-echo  dist\NTE_AutoFisher.exe  - main bot
-echo  dist\NTE_FindCoords.exe  - coordinate helper
+echo  Done!  dist\NTE_AutoFisher.exe
+echo  Right-click the exe and run as Administrator
 echo ============================================
 pause

@@ -235,8 +235,18 @@ _state = {
     "diff_score":    0,
     "session_start": None,
     "key_held":      None,
+    # debug fields — written by bot thread every frame
+    "dbg_mode":        False,
+    "dbg_frame":       0,
+    "dbg_teal_px":     0,
+    "dbg_teal_area":   0.0,
+    "dbg_yellow_px":   0,
+    "dbg_yellow_area": 0.0,
+    "dbg_drops":       0,     # how many times teal went None mid-track
+    "dbg_prev_teal":   None,  # teal_cx last frame (for transition detection)
+    "dbg_prev_yellow": None,
 }
-_log: deque = deque(maxlen=100)
+_log: deque = deque(maxlen=200)
 
 
 def _log_msg(msg: str):
@@ -300,12 +310,76 @@ def find_cx(mask, last_x=None, morph=True):
 
 
 def detect_bar(bar_crop, last_white_x=None):
-    hsv = cv2.cvtColor(bar_crop, cv2.COLOR_BGR2HSV)
-    teal_cx,  teal_area  = find_cx(cv2.inRange(hsv, TEAL_LOWER,  TEAL_UPPER))
-    white_cx, white_area = find_cx(cv2.inRange(hsv, WHITE_LOWER, WHITE_UPPER),
-                                   last_x=last_white_x, morph=False)
-    if teal_area  < MIN_TEAL_AREA:  teal_cx  = None
-    if white_area < MIN_WHITE_AREA: white_cx = None
+    hsv        = cv2.cvtColor(bar_crop, cv2.COLOR_BGR2HSV)
+    teal_mask  = cv2.inRange(hsv, TEAL_LOWER,  TEAL_UPPER)
+    white_mask = cv2.inRange(hsv, WHITE_LOWER, WHITE_UPPER)
+
+    teal_px  = cv2.countNonZero(teal_mask)
+    white_px = cv2.countNonZero(white_mask)
+
+    teal_cx,  teal_area  = find_cx(teal_mask)
+    white_cx, white_area = find_cx(white_mask, last_x=last_white_x, morph=False)
+
+    teal_ok  = teal_area  >= MIN_TEAL_AREA
+    white_ok = white_area >= MIN_WHITE_AREA
+    if not teal_ok:  teal_cx  = None
+    if not white_ok: white_cx = None
+
+    # ── debug bookkeeping ─────────────────────────────────────────────────────
+    frame = _state["dbg_frame"] + 1
+    _state["dbg_frame"]       = frame
+    _state["dbg_teal_px"]     = teal_px
+    _state["dbg_teal_area"]   = teal_area
+    _state["dbg_yellow_px"]   = white_px
+    _state["dbg_yellow_area"] = white_area
+
+    prev_t = _state["dbg_prev_teal"]
+    prev_w = _state["dbg_prev_yellow"]
+
+    teal_dropped    = prev_t  is not None and teal_cx  is None
+    teal_recovered  = prev_t  is None     and teal_cx  is not None
+    yellow_dropped  = prev_w  is not None and white_cx is None
+    yellow_recovered= prev_w  is None     and white_cx is not None
+    transition      = teal_dropped or teal_recovered or yellow_dropped or yellow_recovered
+
+    if teal_dropped or yellow_dropped:
+        _state["dbg_drops"] += 1
+
+    if _state["dbg_mode"]:
+        # verbose per-frame log
+        t_tag = "OK" if teal_ok  else f"FAIL(area={teal_area:.0f}<{MIN_TEAL_AREA})"
+        w_tag = "OK" if white_ok else f"FAIL(area={white_area:.0f}<{MIN_WHITE_AREA})"
+        _log_msg(
+            f"[f{frame:05d}] "
+            f"teal px={teal_px:4d} area={teal_area:5.0f} cx={str(teal_cx):>5} {t_tag} | "
+            f"yellow px={white_px:4d} area={white_area:5.0f} cx={str(white_cx):>5} {w_tag}"
+        )
+
+    if transition and _state["dbg_mode"]:
+        # save annotated debug image on every drop/recovery so you can inspect
+        # the actual frame where detection changed
+        tag = ("teal_drop"    if teal_dropped    else
+               "teal_recov"   if teal_recovered  else
+               "yellow_drop"  if yellow_dropped  else "yellow_recov")
+        disp = cv2.resize(bar_crop, (BAR["width"], BAR["height"] * 6))
+        # draw teal mask overlay in green
+        tm_big = cv2.resize(teal_mask,  (BAR["width"], BAR["height"] * 6))
+        wm_big = cv2.resize(white_mask, (BAR["width"], BAR["height"] * 6))
+        disp[tm_big > 0] = (0, 220, 150)
+        disp[wm_big > 0] = (0, 200, 255)
+        if teal_cx is not None:
+            cv2.line(disp, (teal_cx, 0), (teal_cx, disp.shape[0]), (0, 255, 0), 2)
+        if white_cx is not None:
+            cv2.line(disp, (white_cx, 0), (white_cx, disp.shape[0]), (255, 220, 0), 2)
+        cv2.putText(disp, f"f{frame} {tag} t_px={teal_px} y_px={white_px}", (4, 20),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        path = os.path.join(TMP, f"nte_dbg_{frame:05d}_{tag}.png")
+        cv2.imwrite(path, disp)
+        _log_msg(f"[dbg] {tag.upper()} @ frame {frame} — saved {os.path.basename(path)}")
+
+    _state["dbg_prev_teal"]   = teal_cx
+    _state["dbg_prev_yellow"] = white_cx
+
     if teal_cx  is not None: teal_cx  = int(teal_cx  / SCALE)
     if white_cx is not None: white_cx = int(white_cx / SCALE)
     return teal_cx, white_cx
@@ -592,6 +666,32 @@ def _draw_bar():
 _prev_running = None
 
 
+def _toggle_debug():
+    _state["dbg_mode"] = not _state["dbg_mode"]
+    dpg.set_value("btn_dbg_label",
+                  "Verbose log: ON " if _state["dbg_mode"] else "Verbose log: OFF")
+    _log_msg(f"[dbg] verbose logging {'ON — every frame logged' if _state['dbg_mode'] else 'OFF'}")
+
+
+def _save_frame_now():
+    """Manually save the current bar crop with HSV overlays."""
+    try:
+        bar_crop   = capture_region(BAR)
+        hsv        = cv2.cvtColor(bar_crop, cv2.COLOR_BGR2HSV)
+        teal_mask  = cv2.inRange(hsv, TEAL_LOWER,  TEAL_UPPER)
+        white_mask = cv2.inRange(hsv, WHITE_LOWER, WHITE_UPPER)
+        disp = cv2.resize(bar_crop, (BAR["width"], BAR["height"] * 6))
+        tm   = cv2.resize(teal_mask,  (BAR["width"], BAR["height"] * 6))
+        wm   = cv2.resize(white_mask, (BAR["width"], BAR["height"] * 6))
+        disp[tm > 0] = (0, 220, 150)
+        disp[wm > 0] = (0, 200, 255)
+        path = os.path.join(TMP, f"nte_dbg_manual_{_state['dbg_frame']:05d}.png")
+        cv2.imwrite(path, disp)
+        _log_msg(f"[dbg] saved {os.path.basename(path)}  (green=teal mask  cyan=yellow mask)")
+    except Exception as e:
+        _log_msg(f"[dbg] save failed: {e}")
+
+
 def _update_ui():
     global _prev_running
     running = _state["running"]
@@ -613,6 +713,23 @@ def _update_ui():
         dpg.set_value("lbl_time", "00:00:00")
 
     _draw_bar()
+
+    # debug stats (always update so you can inspect even without verbose log)
+    tc = _state["teal_cx"]
+    wc = _state["white_cx"]
+    teal_col   = (0, 210, 180, 255) if tc  is not None else (180, 60, 60, 255)
+    yellow_col = (255, 220, 0, 255) if wc  is not None else (180, 60, 60, 255)
+    dpg.configure_item("dbg_teal_lbl",   color=teal_col)
+    dpg.configure_item("dbg_yellow_lbl", color=yellow_col)
+    dpg.set_value("dbg_teal_lbl",
+                  f"teal  px={_state['dbg_teal_px']:4d}  area={_state['dbg_teal_area']:5.0f}  "
+                  f"cx={str(tc):>5}")
+    dpg.set_value("dbg_yellow_lbl",
+                  f"yell  px={_state['dbg_yellow_px']:4d}  area={_state['dbg_yellow_area']:5.0f}  "
+                  f"cx={str(wc):>5}")
+    dpg.set_value("dbg_meta_lbl",
+                  f"frame={_state['dbg_frame']:6d}   drops={_state['dbg_drops']}")
+
     dpg.set_value("log_box", "\n".join(_log))
 
 
@@ -725,6 +842,30 @@ def run_ui():
             dpg.add_button(label="Apply", callback=_apply_settings_cb, width=70)
 
         dpg.add_spacer(height=4)
+
+        # debug panel
+        with dpg.collapsing_header(label="Debug"):
+            # live per-frame detection stats — always visible, color-coded
+            dpg.add_text("teal  px=   0  area=    0  cx= None",
+                         tag="dbg_teal_lbl",   color=(180, 60, 60, 255))
+            dpg.add_text("yell  px=   0  area=    0  cx= None",
+                         tag="dbg_yellow_lbl", color=(180, 60, 60, 255))
+            dpg.add_text("frame=     0   drops=0",
+                         tag="dbg_meta_lbl",   color=(100, 100, 120, 255))
+            dpg.add_spacer(height=4)
+            with dpg.group(horizontal=True):
+                # toggle verbose per-frame log
+                dpg.add_button(label="Verbose log: OFF", tag="btn_dbg_label",
+                               callback=_toggle_debug, width=150)
+                dpg.add_spacer(width=6)
+                # manually save the current bar crop + HSV masks to %TEMP%
+                dpg.add_button(label="Save frame now", callback=_save_frame_now, width=130)
+            dpg.add_spacer(height=4)
+            dpg.add_text(f"Drop images auto-saved to {TMP}", color=(70, 70, 90, 255))
+            dpg.add_text("green overlay = teal mask   cyan overlay = yellow mask",
+                         color=(70, 70, 90, 255))
+
+        dpg.add_spacer(height=4)
         dpg.add_separator()
         dpg.add_spacer(height=4)
 
@@ -753,7 +894,7 @@ def run_ui():
         except Exception:
             pass
 
-    dpg.create_viewport(title="NTE AutoFisher", width=574, height=590)
+    dpg.create_viewport(title="NTE AutoFisher", width=574, height=660)
     dpg.setup_dearpygui()
     dpg.show_viewport()
     dpg.set_primary_window("main_win", True)

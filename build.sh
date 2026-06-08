@@ -5,11 +5,11 @@ echo "============================================"
 echo " NTE AutoFisher - Linux build"
 echo "============================================"
 
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 
 echo ""
 echo "Building NTE_AutoFisher..."
-pyinstaller \
+python -m PyInstaller \
     --onefile \
     --name NTE_AutoFisher \
     --collect-all dearpygui \

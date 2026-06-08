@@ -1,47 +1,41 @@
 """
-NTE Coordinate Finder
-=====================
-Run this with the fishing bar visible, click on elements to get coordinates.
+NTE Coordinate Finder — Windows
+================================
+Captures the game monitor and lets you click elements to read coordinates and colors.
 
 Usage:
-    grim -o DP-1 /tmp/nte_full.png
-    /path/to/venv/bin/python3 find_coords.py
+    python find_coords.py
 
-Instructions:
-    A window will open showing the top portion of your screen.
-    LEFT CLICK on any element to print its coordinates and color.
-    Press S to save a full annotated image.
-    Press Q to quit.
+    A window shows the top 300px of the configured monitor.
+    LEFT CLICK any element → prints its coordinates and HSV/BGR color.
+    S = save annotated image to %TEMP%\nte_annotated.png
+    Q = quit
 
-    Click on:
-      1. Left edge of bar track
-      2. Right edge of bar track  
-      3. Top of bar track
-      4. Bottom of bar track
-      5. Center of cyan/teal moving zone
-      6. Center of yellow indicator tick
-      7. Center of bite popup text (when fish bites)
+Set MONITOR_INDEX below to match whichever monitor the game runs on.
 """
 
+import os
+import sys
+import tempfile
 import cv2
 import numpy as np
-import sys
+import mss
 
-IMG_PATH = "/tmp/nte_full.png"
+MONITOR_INDEX = 1   # 1 = primary, 2 = first secondary, etc.
 
-img = cv2.imread(IMG_PATH)
-if img is None:
-    print(f"ERROR: Could not read {IMG_PATH}")
-    print("Run first:  grim -o DP-1 /tmp/nte_full.png")
-    sys.exit(1)
+TMP = tempfile.gettempdir()
+
+with mss.mss() as sct:
+    monitor = sct.monitors[MONITOR_INDEX]
+    shot    = sct.grab(monitor)
+    img     = cv2.cvtColor(np.array(shot), cv2.COLOR_BGRA2BGR)
 
 hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 h, w = img.shape[:2]
-print(f"Image size: {w}x{h}")
+print(f"Monitor {MONITOR_INDEX}: {w}x{h}")
 
-# Show top 300px for the bar, full width but scaled to fit screen
 SHOW_H = 300
-SCALE  = 1.0  # show at 1:1 if it fits, else scale down
+SCALE  = 1.0
 if w > 1800:
     SCALE = 0.6
 
@@ -50,10 +44,13 @@ dh = int(SHOW_H * SCALE)
 dw = int(w * SCALE)
 
 clicks = []
+display_scaled = cv2.resize(display_region, (dw, dh))
+
+WIN_TITLE = "NTE Coord Finder — Click elements, Q to quit"
+
 
 def on_mouse(event, mx, my, flags, param):
     if event == cv2.EVENT_LBUTTONDOWN:
-        # Convert display coords back to original
         ox = int(mx / SCALE)
         oy = int(my / SCALE)
         if 0 <= oy < h and 0 <= ox < w:
@@ -61,27 +58,26 @@ def on_mouse(event, mx, my, flags, param):
             hv, s, v = hsv[oy, ox]
             print(f"  CLICK x={ox:4d}, y={oy:3d} | BGR=({b:3d},{g:3d},{r:3d}) | HSV=({hv:3d},{s:3d},{v:3d})")
             clicks.append((ox, oy))
-            # Draw marker on display
-            dx, dy = mx, my
-            cv2.circle(display_scaled, (dx, dy), 5, (0, 0, 255), -1)
-            cv2.putText(display_scaled, f"({ox},{oy})", (dx+7, dy+5),
+            cv2.circle(display_scaled, (mx, my), 5, (0, 0, 255), -1)
+            cv2.putText(display_scaled, f"({ox},{oy})", (mx + 7, my + 5),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
 
-display_scaled = cv2.resize(display_region, (dw, dh))
-cv2.imshow("NTE Coord Finder — Click elements, Q to quit", display_scaled)
-cv2.setMouseCallback("NTE Coord Finder — Click elements, Q to quit", on_mouse)
+
+cv2.imshow(WIN_TITLE, display_scaled)
+cv2.setMouseCallback(WIN_TITLE, on_mouse)
 
 print("\nWindow open. Click on bar elements to get coordinates.")
 print("Q = quit | S = save annotated image\n")
 
 while True:
     key = cv2.waitKey(50) & 0xFF
-    cv2.imshow("NTE Coord Finder — Click elements, Q to quit", display_scaled)
-    if key == ord('q'):
+    cv2.imshow(WIN_TITLE, display_scaled)
+    if key == ord('q') or key == 27:
         break
     if key == ord('s'):
-        cv2.imwrite("/tmp/nte_annotated.png", display_scaled)
-        print("Saved /tmp/nte_annotated.png")
+        out = os.path.join(TMP, "nte_annotated.png")
+        cv2.imwrite(out, display_scaled)
+        print(f"Saved {out}")
 
 cv2.destroyAllWindows()
 
@@ -89,5 +85,5 @@ if clicks:
     xs = [c[0] for c in clicks]
     ys = [c[1] for c in clicks]
     print(f"\nAll clicks: {clicks}")
-    print(f"X range: {min(xs)} - {max(xs)}")
-    print(f"Y range: {min(ys)} - {max(ys)}")
+    print(f"X range: {min(xs)} – {max(xs)}")
+    print(f"Y range: {min(ys)} – {max(ys)}")

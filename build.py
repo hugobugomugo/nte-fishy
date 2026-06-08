@@ -15,7 +15,7 @@ import subprocess
 NAME = "NTE_AutoFisher"
 
 cmd = [
-    "pyinstaller",
+    sys.executable, "-m", "PyInstaller",
     "--onefile",
     "--name", NAME,
     "--collect-all", "dearpygui",   # bundles DearPyGui's native DLLs / .so files

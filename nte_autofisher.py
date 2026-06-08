@@ -346,36 +346,35 @@ def detect_bar(bar_crop, last_white_x=None):
         _state["dbg_drops"] += 1
 
     if _state["dbg_mode"]:
-        # verbose per-frame log
-        t_tag = "OK" if teal_ok  else f"FAIL(area={teal_area:.0f}<{MIN_TEAL_AREA})"
-        w_tag = "OK" if white_ok else f"FAIL(area={white_area:.0f}<{MIN_WHITE_AREA})"
-        _log_msg(
-            f"[f{frame:05d}] "
-            f"teal px={teal_px:4d} area={teal_area:5.0f} cx={str(teal_cx):>5} {t_tag} | "
-            f"yellow px={white_px:4d} area={white_area:5.0f} cx={str(white_cx):>5} {w_tag}"
-        )
-
-    if transition and _state["dbg_mode"]:
-        # save annotated debug image on every drop/recovery so you can inspect
-        # the actual frame where detection changed
-        tag = ("teal_drop"    if teal_dropped    else
-               "teal_recov"   if teal_recovered  else
-               "yellow_drop"  if yellow_dropped  else "yellow_recov")
-        disp = cv2.resize(bar_crop, (BAR["width"], BAR["height"] * 6))
-        # draw teal mask overlay in green
-        tm_big = cv2.resize(teal_mask,  (BAR["width"], BAR["height"] * 6))
-        wm_big = cv2.resize(white_mask, (BAR["width"], BAR["height"] * 6))
-        disp[tm_big > 0] = (0, 220, 150)
-        disp[wm_big > 0] = (0, 200, 255)
-        if teal_cx is not None:
-            cv2.line(disp, (teal_cx, 0), (teal_cx, disp.shape[0]), (0, 255, 0), 2)
-        if white_cx is not None:
-            cv2.line(disp, (white_cx, 0), (white_cx, disp.shape[0]), (255, 220, 0), 2)
-        cv2.putText(disp, f"f{frame} {tag} t_px={teal_px} y_px={white_px}", (4, 20),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-        path = os.path.join(TMP, f"nte_dbg_{frame:05d}_{tag}.png")
-        cv2.imwrite(path, disp)
-        _log_msg(f"[dbg] {tag.upper()} @ frame {frame} — saved {os.path.basename(path)}")
+        try:
+            # verbose per-frame log — deque only, no print() to avoid stdout blocking at 25fps
+            t_tag = "OK" if teal_ok  else f"FAIL(area={teal_area:.0f}<{MIN_TEAL_AREA})"
+            w_tag = "OK" if white_ok else f"FAIL(area={white_area:.0f}<{MIN_WHITE_AREA})"
+            _log.append(
+                f"[f{frame:05d}] "
+                f"teal px={teal_px:4d} area={teal_area:5.0f} cx={str(teal_cx):>5} {t_tag} | "
+                f"yellow px={white_px:4d} area={white_area:5.0f} cx={str(white_cx):>5} {w_tag}"
+            )
+            if transition:
+                evt = ("teal_drop"   if teal_dropped   else
+                       "teal_recov"  if teal_recovered  else
+                       "yellow_drop" if yellow_dropped  else "yellow_recov")
+                disp   = cv2.resize(bar_crop,    (BAR["width"], BAR["height"] * 6))
+                tm_big = cv2.resize(teal_mask,   (BAR["width"], BAR["height"] * 6))
+                wm_big = cv2.resize(white_mask,  (BAR["width"], BAR["height"] * 6))
+                disp[tm_big > 0] = (0, 220, 150)
+                disp[wm_big > 0] = (0, 200, 255)
+                if teal_cx is not None:
+                    cv2.line(disp, (teal_cx, 0),  (teal_cx,  disp.shape[0]), (0, 255, 0),   2)
+                if white_cx is not None:
+                    cv2.line(disp, (white_cx, 0), (white_cx, disp.shape[0]), (255, 220, 0), 2)
+                cv2.putText(disp, f"f{frame} {evt} t_px={teal_px} y_px={white_px}", (4, 20),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+                path = os.path.join(TMP, f"nte_dbg_{frame:05d}_{evt}.png")
+                cv2.imwrite(path, disp)
+                _log_msg(f"[dbg] {evt.upper()} @ frame {frame} — saved {os.path.basename(path)}")
+        except Exception as _de:
+            _log.append(f"[dbg] err f{frame}: {_de}")
 
     _state["dbg_prev_teal"]   = teal_cx
     _state["dbg_prev_yellow"] = white_cx
@@ -486,13 +485,14 @@ def _wait_catch_animation():
     _state["status"] = "Catch animation..."
     time.sleep(CATCH_ANIM_WAIT)
 
-    STABLE_NEEDED   = 8      # consecutive calm frames required
+    STABLE_NEEDED   = 3      # consecutive calm frames (0.45s) — was 8, too strict for post-catch UI
     POLL_INTERVAL   = 0.15   # s between frames
-    CALM_THRESHOLD  = 150_000  # sum-of-abs-diff below this = screen not moving
+    CALM_THRESHOLD  = 300_000  # raised from 150k — post-catch popup has subtle animations
 
     prev   = capture_region(BITE_BANNER_REGION)
     stable = 0
     deadline = time.time() + (CATCH_MAX_WAIT - CATCH_ANIM_WAIT)
+    timed_out = True
 
     while time.time() < deadline and _state["running"]:
         time.sleep(POLL_INTERVAL)
@@ -504,12 +504,14 @@ def _wait_catch_animation():
             stable += 1
             if stable >= STABLE_NEEDED:
                 _log_msg(f"    Animation done (screen stable).")
+                timed_out = False
                 return
         else:
             stable = 0
         _state["status"] = f"Catch anim... stable {stable}/{STABLE_NEEDED}"
 
-    _log_msg(f"    Animation timeout ({CATCH_MAX_WAIT}s) — proceeding.")
+    if timed_out and _state["running"]:
+        _log_msg(f"    Animation timeout ({CATCH_MAX_WAIT}s) — proceeding.")
 
 
 def phase_post_catch():
@@ -545,9 +547,20 @@ def _bot_main():
             if not _state["running"]:
                 break
             if bit:
-                phase_track()
+                try:
+                    phase_track()
+                except Exception as _te:
+                    import traceback as _tb
+                    _log_msg(f"[!] Track error (still catching): {_te}")
+                    _log.append(_tb.format_exc().splitlines()[-1])
+                    _release_keys()
                 if _state["running"]:
                     phase_post_catch()
+    except Exception as _e:
+        import traceback as _tb
+        _log_msg(f"[!] Bot crash: {_e}")
+        for _l in _tb.format_exc().splitlines()[-5:]:
+            _log.append(_l)
     finally:
         release_all_keys()
         _state["running"] = False
@@ -668,8 +681,8 @@ _prev_running = None
 
 def _toggle_debug():
     _state["dbg_mode"] = not _state["dbg_mode"]
-    dpg.set_value("btn_dbg_label",
-                  "Verbose log: ON " if _state["dbg_mode"] else "Verbose log: OFF")
+    dpg.configure_item("btn_dbg_label",
+                       label="Verbose log: ON " if _state["dbg_mode"] else "Verbose log: OFF")
     _log_msg(f"[dbg] verbose logging {'ON — every frame logged' if _state['dbg_mode'] else 'OFF'}")
 
 
@@ -731,6 +744,7 @@ def _update_ui():
                   f"frame={_state['dbg_frame']:6d}   drops={_state['dbg_drops']}")
 
     dpg.set_value("log_box", "\n".join(_log))
+    dpg.set_y_scroll("log_win", -1.0)
 
 
 def _apply_settings_cb():
@@ -871,8 +885,8 @@ def run_ui():
 
         # log
         dpg.add_text("Log", color=(70, 70, 100, 255))
-        dpg.add_input_text(tag="log_box", multiline=True, readonly=True,
-                           width=-1, height=165, default_value="")
+        with dpg.child_window(tag="log_win", width=-1, height=165, border=True):
+            dpg.add_text("", tag="log_box", wrap=510)
 
     # admin warning modal (Windows only)
     if IS_WINDOWS:

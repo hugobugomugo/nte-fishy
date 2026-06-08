@@ -3,7 +3,7 @@ NTE (Neverness to Everness) - Auto Fisher
 ==========================================
 Platform: Windows 10, 1920x1080, Steam (native)
 Capture:  mss (fast Windows screen capture)
-Input:    ctypes SendInput with DirectInput scan codes
+Input:    ctypes SendInput with DirectInput scan codes (run as Administrator)
 
 Requirements:
     pip install -r requirements_windows.txt
@@ -31,7 +31,6 @@ import os
 import time
 import ctypes
 import signal
-import threading
 import tempfile
 import cv2
 import numpy as np
@@ -147,16 +146,14 @@ def capture_region(region):
 
 # ─────────────────────────────────────────────
 #  KEY INPUT via ctypes SendInput (DirectInput scan codes)
-#
-#  Scan codes work with most full-screen DirectX/Steam games where
-#  virtual-key injection (SendMessage/PostMessage) is blocked.
-#
+#  Must run as Administrator — Steam games run elevated and block
+#  input from lower-integrity processes.
 #  Scan codes:  ESC=0x01  A=0x1E  D=0x20  F=0x21
 # ─────────────────────────────────────────────
 
-INPUT_KEYBOARD      = 1
-KEYEVENTF_SCANCODE  = 0x0008
-KEYEVENTF_KEYUP     = 0x0002
+INPUT_KEYBOARD     = 1
+KEYEVENTF_SCANCODE = 0x0008
+KEYEVENTF_KEYUP    = 0x0002
 
 class _KEYBDINPUT(ctypes.Structure):
     _fields_ = [
@@ -188,7 +185,6 @@ SC_D   = 0x20
 
 
 def _press(sc):
-    """Press and release a key (50 ms hold)."""
     _send_key(sc, key_up=False)
     time.sleep(0.05)
     _send_key(sc, key_up=True)
@@ -480,8 +476,25 @@ def bot_loop():
         running = False
 
 
+def _check_admin():
+    try:
+        is_admin = ctypes.windll.shell32.IsUserAnAdmin()
+    except Exception:
+        is_admin = False
+    if not is_admin:
+        print("=========================================")
+        print("  WARNING: not running as Administrator!")
+        print("  Steam games block input from lower-")
+        print("  integrity processes. Right-click the")
+        print("  script / exe and choose")
+        print("  'Run as administrator'.")
+        print("=========================================\n")
+
+
 def main():
     global running
+
+    _check_admin()
 
     if "--calibrate" in sys.argv:
         calibration_mode()
